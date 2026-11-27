@@ -112,100 +112,123 @@ echo   $PROJECT_ID
 gcloud run services list
 ```
 
-Deploy the Audit JIT image
+### Security & Authentication Configuration
+
+The Audit service enforces **fail-closed Google OIDC Bearer token verification** on `POST /` in addition to Cloud Run IAM authentication (`--no-allow-unauthenticated`). Every event delivery must present a valid RS256 Google OIDC ID token whose `aud` matches `AUDIT_OIDC_AUDIENCE`, whose `email_verified` claim is `true`, and whose `email` matches `AUDIT_ALLOWED_SERVICE_ACCOUNTS`. If either setting is omitted or blank, `POST /` rejects all requests fail-closed with HTTP `503 Service Unavailable`.
+
+Create (or choose) a dedicated service account for Eventarc / Pub/Sub push deliveries and grant it `roles/run.invoker` on the deployed Cloud Run service (never grant `allUsers`):
+
 ```shell
-# note the URL of the deployed service
-gcloud run deploy audit \
-     --image gcr.io/${PROJECT_ID}/audit \
-     --region us-central1 \
-     --memory 2Gi --allow-unauthenticated
+export PROJECT_ID=$(gcloud config list --format 'value(core.project)')
+export REGION=us-central1
+export AUDIT_PUSH_SA="audit-event-invoker@${PROJECT_ID}.iam.gserviceaccount.com"
+
+gcloud iam service-accounts create audit-event-invoker \
+     --display-name="Audit Eventarc/PubSub Push Invoker"
 ```
 
-Deploy the Audit Native Java image
+Deploy the Audit JIT image (with Cloud Run IAM authentication required):
 ```shell
-# note the URL of the deployed service
+# First deploy the service privately (--no-allow-unauthenticated)
+gcloud run deploy audit \
+     --image gcr.io/${PROJECT_ID}/audit \
+     --region ${REGION} \
+     --memory 2Gi \
+     --no-allow-unauthenticated
+
+# Capture the service URL and configure OIDC verification env vars
+export AUDIT_URL=$(gcloud run services describe audit --region ${REGION} --format='value(status.url)')
+gcloud run services update audit \
+     --region ${REGION} \
+     --set-env-vars "AUDIT_OIDC_AUDIENCE=${AUDIT_URL},AUDIT_ALLOWED_SERVICE_ACCOUNTS=${AUDIT_PUSH_SA}"
+
+# Grant roles/run.invoker only to the Eventarc/PubSub push service account
+gcloud run services add-iam-policy-binding audit \
+     --region ${REGION} \
+     --member="serviceAccount:${AUDIT_PUSH_SA}" \
+     --role="roles/run.invoker"
+```
+
+Deploy the Audit Native Java image (with Cloud Run IAM authentication required):
+```shell
 gcloud run deploy audit-native \
      --image gcr.io/${PROJECT_ID}/audit-native \
-     --region us-central1 \
-     --memory 2Gi --allow-unauthenticated
+     --region ${REGION} \
+     --memory 2Gi \
+     --no-allow-unauthenticated
+
+export AUDIT_NATIVE_URL=$(gcloud run services describe audit-native --region ${REGION} --format='value(status.url)')
+gcloud run services update audit-native \
+     --region ${REGION} \
+     --set-env-vars "AUDIT_OIDC_AUDIENCE=${AUDIT_NATIVE_URL},AUDIT_ALLOWED_SERVICE_ACCOUNTS=${AUDIT_PUSH_SA}"
+
+gcloud run services add-iam-policy-binding audit-native \
+     --region ${REGION} \
+     --member="serviceAccount:${AUDIT_PUSH_SA}" \
+     --role="roles/run.invoker"
 ```
+
+Optional per-caller rate-limiting environment variables:
+* `AUDIT_RATE_LIMIT_MAX_REQUESTS` (default: `60`) — maximum requests allowed per verified service account per window
+* `AUDIT_RATE_LIMIT_WINDOW_SECONDS` (default: `60`) — rate-limit window duration in seconds
 
 ### Testing the Audit app
 
-Start the containerized app locally:
+Start the containerized app locally (pass `AUDIT_OIDC_AUDIENCE` and `AUDIT_ALLOWED_SERVICE_ACCOUNTS` to enable authenticated `POST /` testing):
 ```shell
 # validate that app has started
-curl localhost:8080:/start
+curl http://localhost:8080/start
 
-curl --location 'http://localhost:8080' \
---header 'ce-id: test id' \
---header 'ce-source: test source' \
---header 'ce-type: test type' \
---header 'ce-specversion: test specversion' \
---header 'ce-subject: test subject' \
+# send an authenticated CloudEvent with a valid Google OIDC identity token
+export AUDIT_AUDIENCE="http://localhost:8080"
+export TOKEN=$(gcloud auth print-identity-token --audiences="${AUDIT_AUDIENCE}")
+
+curl --location 'http://localhost:8080/' \
+--header "Authorization: Bearer ${TOKEN}" \
+--header 'ce-id: test-id' \
+--header 'ce-source: test-source' \
+--header 'ce-type: test-type' \
+--header 'ce-specversion: 1.0' \
+--header 'ce-subject: test-subject' \
 --header 'Content-Type: application/json' \
 --data '{
     "message": {
-        "randomId": "1fdcc71b-42d9-4a98-aa64-941aae4957f1",
+        "quoteId": "1fdcc71b-42d9-4a98-aa64-941aae4957f1",
         "quote": "test quote",
         "author": "anonymous",
-        "book": "new book",
-        "attributes": {}
+        "book": "new book"
     }
 }'
 ```
 
-Test Audit application in Cloud Run
+Test Audit application in Cloud Run using an OIDC identity token for an authorized invoker service account (or [HTTPie](https://httpie.io/)):
 ```shell
 # find the Audit URL if you have not noted it
 gcloud run services list | grep audit
-✔  audit                     us-central1   https://audit-...-uc.a.run.app             
-✔  audit-native              us-central1   https://audit-native-...-uc.a.run.app
+export AUDIT_URL=$(gcloud run services describe audit --region ${REGION} --format='value(status.url)')
 
-# validate that app passes start-up check
-curl <URL>:/start
+# Mint an OIDC identity token scoped to the Audit service audience
+TOKEN=$(gcloud auth print-identity-token --audiences="${AUDIT_URL}")
 
-curl  \
---header 'ce-id: test id' \
---header 'ce-source: test source' \
---header 'ce-type: test type' \
---header 'ce-specversion: test specversion' \
---header 'ce-subject: test subject' \
+# Validate that the app passes start-up check
+curl -H "Authorization: Bearer ${TOKEN}" "${AUDIT_URL}/start"
+# Or with HTTPie:
+http -A bearer -a "${TOKEN}" "${AUDIT_URL}/start"
+
+# Send an authenticated CloudEvent
+curl -H "Authorization: Bearer ${TOKEN}" \
+--header 'ce-id: test-id' \
+--header 'ce-source: test-source' \
+--header 'ce-type: test-type' \
+--header 'ce-specversion: 1.0' \
+--header 'ce-subject: test-subject' \
 --header 'Content-Type: application/json' \
 --data '{
     "message": {
-        "randomId": "1fdcc71b-42d9-4a98-aa64-941aae4957f1",
+        "quoteId": "1fdcc71b-42d9-4a98-aa64-941aae4957f1",
         "quote": "test quote",
         "author": "anonymous",
-        "book": "new book",
-        "attributes": {}
+        "book": "new book"
     }
-}' -X POST https://audit-...-uc.a.run.app
-       
-```
-
-If you have deployed the app with security enabled, (no --allow-unauthenticated flag) you can test it with a Bearer token. You can use also an alternative [HTTP test client](https://httpie.io/)
-```shell
-TOKEN=$(gcloud auth print-identity-token)
-
-# Get the URL of the deployed service
-# Test JIT image with HTTPie
-http -A bearer -a $TOKEN  https://<BASE_URL>/start
-
-curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
---header 'ce-id: test id' \
---header 'ce-source: test source' \
---header 'ce-type: test type' \
---header 'ce-specversion: test specversion' \
---header 'ce-subject: test subject' \
---header 'Content-Type: application/json' \
---data '{
-    "message": {
-        "randomId": "1fdcc71b-42d9-4a98-aa64-941aae4957f1",
-        "quote": "test quote",
-        "author": "anonymous",
-        "book": "new book",
-        "attributes": {}
-    }
-}' -X POST https://audit-...-uc.a.run.app
+}' -X POST "${AUDIT_URL}/"
 ```

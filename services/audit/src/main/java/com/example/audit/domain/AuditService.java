@@ -19,18 +19,20 @@ import com.google.api.core.ApiFuture;
 import com.google.cloud.firestore.DocumentReference;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
-import com.google.cloud.firestore.SetOptions;
 import com.google.cloud.firestore.WriteResult;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 
 /**
- * Audit Domain service to persistent Audit Data
+ * Audit Domain service to persist append-only Audit Data in Firestore.
  */
 @Service
 public class AuditService {
+
+  private static final String AUDIT_COLLECTION = "books";
 
   private final FirestoreOptions firestoreOptions;
   private final Firestore firestore;
@@ -39,27 +41,61 @@ public class AuditService {
     this.firestoreOptions = FirestoreOptions.getDefaultInstance();
     this.firestore = firestoreOptions.getService();
   }
+
   public AuditService(FirestoreOptions firestoreOptions, Firestore firestore) {
     this.firestoreOptions = firestoreOptions;
     this.firestore = firestore;
   }
 
-  public AuditService(Firestore firestore){
+  public AuditService(Firestore firestore) {
     this.firestoreOptions = null;
     this.firestore = firestore;
   }
 
-  public ApiFuture<WriteResult> auditQuote(String quote, String author, String book, String randomID) {
-    DocumentReference doc = firestore.collection("books").document(author);
-
-    Map<String, Object> data = new HashMap<>();
-    data.put("created", new Date());
-    data.put("quote",quote);
-    data.put("author",author);
-    data.put("book",book);
-    data.put("randomID",randomID);
-
-    return doc.set(data, SetOptions.merge());
+  public ApiFuture<WriteResult> auditQuote(
+      String quote, String author, String book, String quoteId) {
+    return auditQuote(quote, author, book, quoteId, null, null);
   }
 
+  public ApiFuture<WriteResult> auditQuote(
+      String quote,
+      String author,
+      String book,
+      String quoteId,
+      String eventId,
+      String principal) {
+    requireNonBlank(quote, "quote");
+    requireNonBlank(author, "author");
+    requireNonBlank(book, "book");
+    requireNonBlank(quoteId, "quoteId");
+
+    // Always generate a server-side UUID document ID and use append-only create() so callers can
+    // never overwrite existing documents in the collection.
+    String auditId = UUID.randomUUID().toString();
+    DocumentReference doc = firestore.collection(AUDIT_COLLECTION).document(auditId);
+
+    Date now = new Date();
+    Map<String, Object> data = new HashMap<>();
+    data.put("auditId", auditId);
+    data.put("timestamp", now);
+    data.put("created", now);
+    data.put("quote", quote);
+    data.put("author", author);
+    data.put("book", book);
+    data.put("quoteId", quoteId);
+    if (eventId != null && !eventId.isBlank()) {
+      data.put("eventId", eventId);
+    }
+    if (principal != null && !principal.isBlank()) {
+      data.put("principal", principal);
+    }
+
+    return doc.create(data);
+  }
+
+  private static void requireNonBlank(String value, String fieldName) {
+    if (value == null || value.isBlank()) {
+      throw new IllegalArgumentException("Missing required field: " + fieldName);
+    }
+  }
 }

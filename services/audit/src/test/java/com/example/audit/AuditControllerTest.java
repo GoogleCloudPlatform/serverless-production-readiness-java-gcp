@@ -15,125 +15,143 @@
  */
 package com.example.audit;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.example.audit.security.OidcAuthenticationException;
+import com.example.audit.security.OidcTokenVerifier;
+import com.example.audit.security.VerifiedPrincipal;
 import java.util.UUID;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(webEnvironment = WebEnvironment.MOCK)
-@Testcontainers
 @AutoConfigureMockMvc
 public class AuditControllerTest {
-    @Autowired
-    private MockMvc mockMvc;
-    String mockBody;
+  private static final String AUTH_HEADER = "Bearer valid-test-token";
 
-    @BeforeEach
-    public void setup() throws JSONException {
-        JSONObject message =
-                new JSONObject()
-                        .put("quote", "test quote")
-                        .put("author", "anonymous")
-                        .put("book", "new book")
-                        .put("randomId", UUID.randomUUID())
-                        .put("attributes", new JSONObject());
-        mockBody = new JSONObject().put("message", message).toString();
-    }
+  @Autowired private MockMvc mockMvc;
 
-    @Disabled
-    @Test
-    @DisplayName("This is a successful test. Note diff between platforms!")
-    public void goodTest() throws Exception {
-        mockMvc
-                .perform(
-                        post("/")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(mockBody)
-                                .header("ce-id", "test id")
-                                .header("ce-source", "test source")
-                                .header("ce-type", "test type")
-                                .header("ce-specversion", "test specversion")
-                                .header("ce-subject", "test subject"))
-            // Linux and Mac Intel - different response from emulator
-            // .andExpect(status().isOk());
+  @MockitoBean private OidcTokenVerifier tokenVerifier;
 
-            // Mac Apple Silicon throws this error
-            .andExpect((status().is4xxClientError()));
-    }
+  String mockBody;
 
-    @Test
-    @DisplayName("Test with empty request body")
-    public void addEmptyBody() throws Exception {
-        mockMvc.perform(post("/")).andExpect(status().isBadRequest());
-    }
+  @BeforeEach
+  public void setup() throws JSONException {
+    when(tokenVerifier.verify(any()))
+        .thenAnswer(
+            inv -> {
+              String header = inv.getArgument(0);
+              if (AUTH_HEADER.equals(header)) {
+                return new VerifiedPrincipal(
+                    "audit-push@test-project.iam.gserviceaccount.com", "sub-1", "jti-1");
+              }
+              throw new OidcAuthenticationException(
+                  HttpStatus.UNAUTHORIZED, "Invalid or missing bearer token");
+            });
 
-    @Test
-    @DisplayName("Test with no message added to teh POST request")
-    public void addNoMessage() throws Exception {
-        mockMvc
-                .perform(post("/").contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isBadRequest());
-    }
+    JSONObject message =
+        new JSONObject()
+            .put("quote", "test quote")
+            .put("author", "anonymous")
+            .put("book", "new book")
+            .put("randomId", UUID.randomUUID().toString())
+            .put("attributes", new JSONObject());
+    mockBody = new JSONObject().put("message", message).toString();
+  }
 
-    @Test
-    @DisplayName("Test with an invalid Mime type")
-    public void addInvalidMimetype() throws Exception {
-        mockMvc
-                .perform(post("/").contentType(MediaType.TEXT_HTML).content(mockBody))
-                .andExpect(status().isUnsupportedMediaType());
-    }
+  @Test
+  @DisplayName("Unauthenticated request is rejected with 401")
+  public void unauthenticatedRequestRejected() throws Exception {
+    mockMvc
+        .perform(
+            post("/")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mockBody)
+                .header("ce-id", "test id")
+                .header("ce-source", "test source")
+                .header("ce-type", "test type")
+                .header("ce-specversion", "test specversion")
+                .header("ce-subject", "test subject"))
+        .andExpect(status().isUnauthorized());
+  }
 
-    @Test
-    @DisplayName("Test with required headers added")
-    public void addRequiredHeaders() throws Exception {
-        mockMvc
-                .perform(
-                        post("/")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(mockBody)
-                                .header("ce-id", "test")
-                                .header("ce-source", "test")
-                                .header("ce-type", "test")
-                                .header("ce-specversion", "test"))
-                .andExpect(status().is4xxClientError());
-    }
+  @Test
+  @DisplayName("Test with empty request body")
+  public void addEmptyBody() throws Exception {
+    mockMvc
+        .perform(post("/").header(HttpHeaders.AUTHORIZATION, AUTH_HEADER))
+        .andExpect(status().isBadRequest());
+  }
 
-    @Test
-    @DisplayName("Test with missing required headers")
-    public void missingRequiredHeaders() throws Exception {
-        mockMvc
-                .perform(
-                        post("/")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(mockBody)
-                                .header("ce-source", "test")
-                                .header("ce-type", "test")
-                                .header("ce-specversion", "test")
-                                .header("ce-subject", "test"))
-                .andExpect(status().isBadRequest());
+  @Test
+  @DisplayName("Test with no message added to the POST request")
+  public void addNoMessage() throws Exception {
+    mockMvc
+        .perform(
+            post("/")
+                .header(HttpHeaders.AUTHORIZATION, AUTH_HEADER)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}")
+                .header("ce-id", "test")
+                .header("ce-source", "test")
+                .header("ce-type", "test")
+                .header("ce-specversion", "test")
+                .header("ce-subject", "test"))
+        .andExpect(status().isBadRequest());
+  }
 
-        mockMvc
-                .perform(
-                        post("/")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(mockBody)
-                                .header("ce-id", "test")
-                                .header("ce-source", "test")
-                                .header("ce-type", "test")
-                                .header("ce-specversion", "test"))
-                .andExpect(status().isBadRequest());
-    }
+  @Test
+  @DisplayName("Test with an invalid Mime type")
+  public void addInvalidMimetype() throws Exception {
+    mockMvc
+        .perform(
+            post("/")
+                .header(HttpHeaders.AUTHORIZATION, AUTH_HEADER)
+                .contentType(MediaType.TEXT_HTML)
+                .content(mockBody))
+        .andExpect(status().isUnsupportedMediaType());
+  }
+
+  @Test
+  @DisplayName("Test with missing required headers")
+  public void missingRequiredHeaders() throws Exception {
+    mockMvc
+        .perform(
+            post("/")
+                .header(HttpHeaders.AUTHORIZATION, AUTH_HEADER)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mockBody)
+                .header("ce-source", "test")
+                .header("ce-type", "test")
+                .header("ce-specversion", "test")
+                .header("ce-subject", "test"))
+        .andExpect(status().isBadRequest());
+
+    mockMvc
+        .perform(
+            post("/")
+                .header(HttpHeaders.AUTHORIZATION, AUTH_HEADER)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mockBody)
+                .header("ce-id", "test")
+                .header("ce-source", "test")
+                .header("ce-type", "test")
+                .header("ce-specversion", "test"))
+        .andExpect(status().isBadRequest());
+  }
 }

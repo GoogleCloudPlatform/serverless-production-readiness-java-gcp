@@ -15,17 +15,20 @@
  */
 package com.example.audit;
 
+import com.example.audit.security.AuditSecurityProperties;
 import java.text.SimpleDateFormat;
 import javax.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 /**
  * Application to persist audit information about Quote updates
  */
 @SpringBootApplication
+@EnableConfigurationProperties(AuditSecurityProperties.class)
 public class AuditApplication {
 	private static final Logger logger = LoggerFactory.getLogger(AuditApplication.class);
 

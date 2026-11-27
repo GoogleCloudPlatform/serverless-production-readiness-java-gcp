@@ -68,11 +68,26 @@ public class AuditApplicationFirestoreContainerTests {
   // @Autowired
   private AuditService eventService;
 
-//  @Disabled("Until Spring Boot 3.1 is released")
   @Test
-  @DisplayName("Test persisting audit data for a Quote in Firestore")
+  @DisplayName("Test persisting append-only audit data for a Quote in Firestore without overwriting")
   void testEventRepositoryAuditQuoteData() throws ExecutionException, InterruptedException {
-    ApiFuture<WriteResult> writeResult = eventService.auditQuote("test quote", "test author", "test book", UUID.randomUUID().toString());
-    Assertions.assertNotNull(writeResult.get().getUpdateTime());
+    String author = "test author";
+    ApiFuture<WriteResult> firstWrite =
+        eventService.auditQuote("test quote 1", author, "test book", UUID.randomUUID().toString());
+    ApiFuture<WriteResult> secondWrite =
+        eventService.auditQuote("test quote 2", author, "test book", UUID.randomUUID().toString());
+    Assertions.assertNotNull(firstWrite.get().getUpdateTime());
+    Assertions.assertNotNull(secondWrite.get().getUpdateTime());
+
+    // Verify caller-controlled author was NOT used as the document ID, and both records exist.
+    FirestoreOptions options = FirestoreOptions.getDefaultInstance().toBuilder()
+        .setHost(firestoreEmulator.getEmulatorEndpoint())
+        .setCredentials(NoCredentials.getInstance())
+        .setProjectId("fake-test-project-id")
+        .build();
+    Firestore firestore = options.getService();
+    Assertions.assertFalse(firestore.collection("books").document(author).get().get().exists());
+    Assertions.assertTrue(
+        firestore.collection("books").whereEqualTo("author", author).get().get().size() >= 2);
   }
 }
