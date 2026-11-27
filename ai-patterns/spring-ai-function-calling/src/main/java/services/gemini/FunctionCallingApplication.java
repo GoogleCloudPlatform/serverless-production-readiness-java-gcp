@@ -17,7 +17,6 @@ package services.gemini;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import java.io.IOException;
-import java.util.Date;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -194,19 +193,21 @@ public class FunctionCallingApplication {
 	}
 
 	private static String getOauth2Token(String target) throws IOException {
-	    // Load credentials from the environment (default)
-	    GoogleCredentials credentials = GoogleCredentials.getApplicationDefault();
+		// Load credentials from the environment (default)
+		return getOauth2Token(GoogleCredentials.getApplicationDefault());
+	}
 
-	    // Refresh if necessary
-	    if (credentials.getAccessToken() == null || credentials.getAccessToken().getExpirationTime().before(new Date())) {
-	        credentials.refresh();
-	    }
+	static String getOauth2Token(GoogleCredentials credentials) throws IOException {
+		// Refresh if necessary
+		credentials.refreshIfExpired();
 
-	    // Get the access token
-	    AccessToken accessToken = credentials.getAccessToken();
-	    System.out.println("Access Token: " + accessToken.getTokenValue());
+		// Get the access token without logging the credential value
+		AccessToken accessToken = credentials.getAccessToken();
+		if (accessToken == null || accessToken.getTokenValue() == null) {
+			throw new IOException("Failed to obtain OAuth2 access token");
+		}
 
-	    return accessToken.getTokenValue();
+		return accessToken.getTokenValue();
 	}
 
 	public static void main(String[] args) {

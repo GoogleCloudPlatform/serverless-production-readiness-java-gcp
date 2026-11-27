@@ -31,8 +31,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -259,36 +257,20 @@ public class SummarizationTests {
         return outputWithIndex;
     }
 
-    // private static String getToken(String target) throws IOException {
-    //     // Load credentials from the environment (default)
-    //     GoogleCredentials credentials = GoogleCredentials.getApplicationDefault()
-    //         .createScoped(Collections.singleton(target));
-    //
-    //     // Refresh the token
-    //     credentials.refreshIfExpired();
-    //
-    //     // Get the access token
-    //     AccessToken accessToken = credentials.getAccessToken();
-    //     String tokenValue = accessToken.getTokenValue();
-    //
-    //     // Log the token value (consider removing in production)
-    //     System.out.println("Access Token: " + tokenValue);
-    //
-    //     return tokenValue;
-    // }
-
     private static String getToken(String target) throws IOException {
         // Load credentials from the environment (default)
-        GoogleCredentials credentials = GoogleCredentials.getApplicationDefault();
+        return getToken(GoogleCredentials.getApplicationDefault());
+    }
 
+    static String getToken(GoogleCredentials credentials) throws IOException {
         // Refresh if necessary
-        if (credentials.getAccessToken() == null || credentials.getAccessToken().getExpirationTime().before(new Date())) {
-            credentials.refresh();
-        }
+        credentials.refreshIfExpired();
 
-        // Get the access token
+        // Get the access token without logging the credential value
         AccessToken accessToken = credentials.getAccessToken();
-        System.out.println("Access Token: " + accessToken.getTokenValue());
+        if (accessToken == null || accessToken.getTokenValue() == null) {
+            throw new IOException("Failed to obtain OAuth2 access token");
+        }
 
         return accessToken.getTokenValue();
     }

@@ -18,7 +18,6 @@ package services.gemini;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import java.io.IOException;
-import java.util.Date;
 import org.springframework.ai.anthropic.AnthropicChatModel;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.anthropic.api.AnthropicApi;
@@ -82,16 +81,18 @@ public class QuotesTestApplication {
 
 	private static String getOauth2Token(String target) throws IOException {
 		// Load credentials from the environment (default)
-		GoogleCredentials credentials = GoogleCredentials.getApplicationDefault();
+		return getOauth2Token(GoogleCredentials.getApplicationDefault());
+	}
 
+	static String getOauth2Token(GoogleCredentials credentials) throws IOException {
 		// Refresh if necessary
-		if (credentials.getAccessToken() == null || credentials.getAccessToken().getExpirationTime().before(new Date())) {
-			credentials.refresh();
-		}
+		credentials.refreshIfExpired();
 
-		// Get the access token
+		// Get the access token without logging the credential value
 		AccessToken accessToken = credentials.getAccessToken();
-		System.out.println("Generated short-lived Access Token: " + accessToken.getTokenValue());
+		if (accessToken == null || accessToken.getTokenValue() == null) {
+			throw new IOException("Failed to obtain OAuth2 access token");
+		}
 
 		return accessToken.getTokenValue();
 	}

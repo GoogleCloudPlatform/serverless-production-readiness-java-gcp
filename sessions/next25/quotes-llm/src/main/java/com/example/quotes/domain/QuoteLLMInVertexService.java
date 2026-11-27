@@ -3,7 +3,6 @@ package com.example.quotes.domain;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import java.io.IOException;
-import java.util.Date;
 import java.util.List;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -82,18 +81,23 @@ public class QuoteLLMInVertexService {
     return Quote.parseQuoteFromJson(input);
   }
 
-  private static String getOauth2Token(String target) throws IOException {
-    // Load credentials from the environment (default)
-    GoogleCredentials credentials = GoogleCredentials.getApplicationDefault();
+  GoogleCredentials loadApplicationDefaultCredentials() throws IOException {
+    return GoogleCredentials.getApplicationDefault();
+  }
 
+  private String getOauth2Token(String target) throws IOException {
+    return getOauth2Token(loadApplicationDefaultCredentials());
+  }
+
+  static String getOauth2Token(GoogleCredentials credentials) throws IOException {
     // Refresh if necessary
-    if (credentials.getAccessToken() == null || credentials.getAccessToken().getExpirationTime().before(new Date())) {
-      credentials.refresh();
-    }
+    credentials.refreshIfExpired();
 
-    // Get the access token
+    // Get the access token without logging the credential value
     AccessToken accessToken = credentials.getAccessToken();
-    System.out.println("Generated short-lived Access Token: " + accessToken.getTokenValue());
+    if (accessToken == null || accessToken.getTokenValue() == null) {
+      throw new IOException("Failed to obtain OAuth2 access token");
+    }
 
     return accessToken.getTokenValue();
   }

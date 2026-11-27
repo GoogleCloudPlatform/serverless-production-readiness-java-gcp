@@ -29,7 +29,6 @@ import dev.langchain4j.model.chat.ChatLanguageModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.SystemMessage;
 import java.io.IOException;
-import java.util.Date;
 import java.util.Map;
 
 import org.springframework.aot.hint.ExecutableMode;
@@ -108,16 +107,18 @@ public class Langchain4JFunctionCallingApplication {
 	// used as API Key for the OpenAI API
 	private static String getToken(String target) throws IOException {
 		// Load credentials from the environment (default)
-		GoogleCredentials credentials = GoogleCredentials.getApplicationDefault();
+		return getToken(GoogleCredentials.getApplicationDefault());
+	}
 
+	static String getToken(GoogleCredentials credentials) throws IOException {
 		// Refresh if necessary
-		if (credentials.getAccessToken() == null || credentials.getAccessToken().getExpirationTime().before(new Date())) {
-			credentials.refresh();
-		}
+		credentials.refreshIfExpired();
 
-		// Get the access token
+		// Get the access token without logging the credential value
 		AccessToken accessToken = credentials.getAccessToken();
-		System.out.println("Access Token: " + accessToken.getTokenValue());
+		if (accessToken == null || accessToken.getTokenValue() == null) {
+			throw new IOException("Failed to obtain OAuth2 access token");
+		}
 
 		return accessToken.getTokenValue();
 	}
